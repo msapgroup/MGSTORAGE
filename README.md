@@ -1,6 +1,6 @@
 <p align="center"><img src="native/mg.png" width="100" alt="MG shield"></p>
 <h1 align="center">MG Storage</h1>
-<p align="center">Save GitHub Actions build ZIPs on a Windows 11 PC, then back them up to a second drive or archive them on a NAS.</p>
+<p align="center">Automatically save GitHub Actions builds to your own storage, back them up to a secondary drive, or archive them on a NAS.</p>
 <p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.6.3/MGStorage-Setup-1.6.3-x64.exe">Download MG Storage 1.6.3 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
 
 ## Why use MG Storage?
