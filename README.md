@@ -20,7 +20,7 @@ Check free space, the last sync and whether the Windows service is running. Sele
 
 ![Dashboard showing the next sync, archive rule and last download results](docs/images/dashboard.png)
 
-*Screenshots show the 1.6.2 desktop interface running with example data and simulated Windows services. Fonts and controls may look different on Windows.*
+*Screenshots show the 1.6.2 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
 
 > MG Storage downloads available Actions artifacts. It leaves the originals on GitHub. Local cleanup does not reduce GitHub storage usage. Manage artifact retention in each source repository separately.
 
