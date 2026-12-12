@@ -3,6 +3,21 @@
 <p align="center">Save GitHub Actions build ZIPs on a Windows 11 PC, then back them up to a second drive or archive them on a NAS.</p>
 <p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.6.3/MGStorage-Setup-1.6.3-x64.exe">Download MG Storage 1.6.3 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
 
+## Why use MG Storage?
+
+Imagine a customer calls after an update and you need the exact installer that worked last month. If the only copy was a GitHub Actions artifact and it has expired, you may have to rebuild it. **MG Storage saves a copy while it’s still available**, so you can find that installer on your own drive when you need it.
+
+GitHub Actions artifacts are files a workflow saves after a run, such as installers, test reports or packaged apps. MG Storage is useful if you build software regularly, support multiple customers or manage several repositories.
+
+- **Keep a known working version.** Mark an important build as **Saved** so routine cleanup leaves it alone.
+- **Collect builds without signing in.** Schedule a dedicated Windows PC to check several repositories and skip duplicate downloads.
+- **Control disk space.** Keep recent builds close at hand and move older ones to a second drive or NAS. MG Storage verifies the archived copy before deleting the local ZIP.
+- **Reduce the need for long GitHub retention.** Once you’ve verified your local copies and backups, you can shorten artifact retention in your source workflows. Make sure the PC syncs often enough to collect builds before they expire.
+
+**Example setup** — Check every two hours, keep 30 days of builds on an external drive, and offload older ZIPs to a NAS. Pin the installer currently deployed at each customer site.
+
+MG Storage uses read access. It leaves GitHub’s copies and billing settings unchanged. It archives workflow artifacts separately from your repository’s source code and GitHub Releases.
+
 ## Default login
 
 | New installation | Value |
