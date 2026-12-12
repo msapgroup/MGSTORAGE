@@ -132,9 +132,12 @@ def archive_settings(v):
             raise ValueError(r'Enter an existing network folder such as \\NAS\Backups.')
     return dict(archive_mode=mode,archive_target=target)
 def retention_text(v):
-    if not v['days']:return 'Keep all'
+    if not cleanup_enabled(v):return 'Keep all' + (' · offload on manual deletion' if v.get('archive_mode','none')!='none' else '')
     label={'none':'Delete','drive':'Archive to drive','network':'Archive to network'}[v.get('archive_mode','none')]
-    return label+' after '+str(v['days'])+(' day' if v['days']==1 else ' days')
+    rules=[]
+    if v['days']:rules.append('after '+str(v['days'])+(' day' if v['days']==1 else ' days'))
+    if v.get('latest'):rules.append('beyond latest '+str(v['latest'])+' per repository')
+    return label+' '+' or '.join(rules)
 def share_root(target):return '\\\\'+'\\'.join(target[2:].split('\\')[:2])
 def connect_share(target):
     key=HOME/'archive-login.bin'
@@ -170,39 +173,100 @@ def verified_copy(src,q,digest,stamp):
         finally:tmp.unlink(missing_ok=True)
     if dest.samefile(src) or hash_archive(dest)[0]!=digest or fingerprint(src)!=stamp:
         raise ValueError('Archive conflict or checksum mismatch')
-def retention(v,p):
-    if not v['days']:return 'Keep all'
-    removed=held=0;reason='';folder=None
+LIMITS=[1,3,5,10]
+def cleanup_enabled(v):return bool(v['days'] or v.get('latest'))
+def size_text(n):
+    for unit in ('B','KB','MB','GB','TB'):
+        if n<1000 or unit=='TB':return (str(n) if unit=='B' else f'{n:.1f}')+' '+unit
+        n/=1000
+
+def inventory(v,p):
+    rows=[];now=time.time();counts={}
     for f in builds(p):
-        ident=f.stem.split('-')[-1];meta=HOME/('file-'+ident+'.json');pin=HOME/('keep-'+ident)
-        if not meta.exists() or pin.exists():continue
+        ident=f.stem.rsplit('-',1)[1]
+        meta=HOME/('file-'+ident+'.json')
         try:
-            m=read(meta)
-            if m['drive']!=v['drive'] or m['name']!=f.name or time.time()-max(m['created'],f.stat().st_mtime)<=v['days']*86400:continue
+            stamp=fingerprint(f)
+            try:m=read(safe(meta))
+            except (ValueError,OSError):m={}
+            managed=isinstance(m,dict) and m.get('drive')==v['drive'] and m.get('name')==f.name and isinstance(m.get('created'),(float,int))
+            if not managed:m={}
+            repo=m.get('repo','')
+            if not repo:
+                matches=[r for r in v['repos'] if f.name.lower().startswith('mg-'+r.replace('/','-').lower()+'-')]
+                if len(matches)==1:repo=matches[0]
+            date=m.get('created',stamp[1]/1e9)
+            due=max(date,stamp[1]/1e9)+v['days']*86400-now
+            pinned=(HOME/('keep-'+ident)).exists()
+            eligible=managed and not pinned
+            expired=eligible and bool(v['days']) and due<=0
+            status='Untracked' if not managed else 'Protected' if pinned else 'Expired' if expired else ('Expires in '+str(int((due+86399)//86400) or 1)+'d') if v['days'] else 'Keep'
+            rows.append(dict(file=f,ident=ident,meta=m,stamp=stamp,repo=repo,eligible=eligible,expired=expired,status=status,date=date))
+        except FileNotFoundError:continue
+    # A first sync can download historical artifacts in reverse order.
+    for row in sorted(rows,key=lambda x:int(x['ident']),reverse=True):
+        if not row['eligible'] or not v.get('latest'):continue
+        if not row['repo'] or row['meta'].get('aliases'):
+            if not row['expired']:row['status']='Age only'
+            continue
+        key=row['repo'].casefold()
+        counts[key]=counts.get(key,0)+1
+        if counts[key]>v['latest']:
+            row.update(expired=True,status='Over limit')
+        elif not row['expired'] and not v['days']:row['status']='Latest'
+    return rows
+
+def cleanup_plan(rows,expired_only,selected=None):
+    return {r['file'].name:r['stamp'] for r in rows if r['eligible'] and (not expired_only or r['expired']) and (selected is None or r['file'].name in selected)}
+
+def retention(v,p,plan=None,expired_only=True):
+    if plan is None and not cleanup_enabled(v):return 'Keep all'
+    removed=held=freed=0;reason='';folder=None
+    rows=inventory(v,p)
+    allowed=cleanup_plan(rows,expired_only or plan is None)
+    if plan is None:plan=allowed
+    held=sum(allowed.get(name)!=stamp for name,stamp in plan.items())
+    for row in rows:
+        f=row['file'];ident=row['ident'];m=row['meta'];pin=HOME/('keep-'+ident)
+        if f.name not in plan or allowed.get(f.name)!=plan[f.name]:continue
+        try:
             digest,stamp=hash_archive(f)
+            if stamp!=row['stamp']:raise ValueError('Build changed since preview')
             if m.get('digest') and m['digest'].lower()!=digest:raise ValueError('Local file changed')
             if v.get('archive_mode','none')!='none':
                 if folder is None:folder=archive_folder(v)
                 verified_copy(f,folder,digest,stamp)
             if pin.exists() or fingerprint(f)!=stamp:raise ValueError('File changed during cleanup')
-            f.unlink();removed+=1
-            for key in [ident]+m.get('aliases',[]):
-                if key.isdecimal():(HOME/('removed-'+key)).touch()
+            markers=[]
+            try:
+                for key in [ident]+m.get('aliases',[]):
+                    if key.isdecimal():
+                        marker=HOME/('removed-'+key)
+                        if not marker.exists():
+                            marker.touch(exist_ok=False);markers.append(marker)
+                if pin.exists() or fingerprint(f)!=stamp:raise ValueError('File changed during cleanup')
+                f.unlink()
+            except Exception:
+                for marker in markers:marker.unlink(missing_ok=True)
+                raise
+            removed+=1;freed+=stamp[0]
         except (OSError,ValueError,KeyError) as exc:
             held+=1;reason=str(exc) if isinstance(exc,ValueError) else type(exc).__name__
-            if folder is None and v.get('archive_mode','none')!='none':break
-    result=f'{removed} removed locally · {held} held' + (' · '+reason if reason else '')
-    write(HOME/'retention-result.json',dict(summary=result,time=time.strftime('%Y-%m-%d %H:%M')))
+            if folder is None and v.get('archive_mode','none')!='none':
+                held=len(plan)-removed;break
+    result=f'{removed} removed locally · {size_text(freed)} reclaimed · {held} held' + (' · '+reason if reason else '')
+    write(HOME/'retention-result.json',dict(summary=result,time=time.strftime('%Y-%m-%d %H:%M'),bytes_freed=freed))
     return result
 def settings(v):
     for key in ('drive','backup'):
         if v[key] and not re.fullmatch(r'\\\\\?\\Volume\{[0-9A-Fa-f-]{36}\}\\',v[key]):raise ValueError('Invalid volume')
     if v['backup'] and v['drive']==v['backup']:raise ValueError('Use a different backup volume')
+    if type(v.get('latest',0)) is not int or v.get('latest',0) not in [0]+LIMITS:raise ValueError('Invalid build count')
     if v['days'] not in [0]+AGES:raise ValueError('Invalid retention')
     if not isinstance(v['repos'],list):raise ValueError('Invalid repositories')
     for r in v['repos']:
         if not re.fullmatch('[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+',r) or r.endswith(('/.','/..')):raise ValueError('Use owner/repository names')
-    return dict({k:v[k] for k in ('drive','backup','days','repos')},sync_schedule=schedule(v),**archive_settings(v))
+    return dict({k:v[k] for k in ('drive','backup','days','repos')},latest=v.get("latest",0),sync_schedule=schedule(v),**archive_settings(v))
 def store(v):
     v=settings(v)
     if CFG.exists():
@@ -278,7 +342,7 @@ def recover_token():
     return 'Recovered token for '+login+' · check the account before choosing Reconnect'
 def restore_settings(new):
     if TOKEN.exists():pause_github()
-    store(dict(new,days=0))
+    store(dict(new,days=0,latest=0))
 def disconnected():
     return (HOME/'github.paused').exists()
 def pause_github():
@@ -405,6 +469,11 @@ def hash_archive(f):
         digest='sha256:'+hashlib.file_digest(stream,'sha256').hexdigest()
     if stamp!=fingerprint(f):raise ValueError('Archive changed during verification. Retry sync.')
     return digest,stamp
+def selected_config(v,chosen):
+    if not chosen:raise ValueError('Select one or more repositories in the table first.')
+    if not set(chosen).issubset(v['repos']):raise ValueError('Repository list changed. Select again.')
+    return dict(v,repos=[r for r in v['repos'] if r in chosen])
+
 def sync_all(v,p,token,report):
     repos=unique(v['repos'])
     if not repos:raise ValueError('Add repositories first.')
@@ -466,7 +535,7 @@ def sync_all(v,p,token,report):
                         downloads+=1
                     if repair:repairs+=1
                     record(dest,digest,fingerprint(dest))
-                    write(meta,dict(drive=v['drive'],name=dest.name,created=time.time(),digest=digest,aliases=old.get('aliases',[]) if own else []))
+                    write(meta,dict(repo=r,drive=v['drive'],name=dest.name,created=time.time(),digest=digest,aliases=old.get('aliases',[]) if own else []))
                 except Exception as exc:
                     errors+=1;last=note(exc)
         except Exception as exc:
@@ -477,6 +546,7 @@ def sync_all(v,p,token,report):
         if report:report(r,result)
     amount=f'{avoided/1e9:.2f} GB' if avoided>=10**9 else f'{avoided/1e6:.2f} MB' if avoided>=10000 else f'{avoided:,} bytes'
     result=f'{downloads} downloaded · {duplicates} duplicates skipped · {repairs} repaired · {amount} transfer avoided · {errors} errors ({len(repos)} repositories, {failed} with errors)'
+    if len(repos)==1:result=result.replace('1 repositories','1 repository')+' · '+repos[0]
     write(HOME/'last-sync.json',dict(summary=result,time=time.strftime('%Y-%m-%d %H:%M'),bytes_avoided=avoided))
     return result
 def run(v,mode,token=None,report=None):
@@ -509,7 +579,10 @@ def run(v,mode,token=None,report=None):
                 shutil.copy2(f,tmp);tmp.rename(dest)
         write(q/'settings.json',v);return 'Backup completed'
     if mode=='sync':return sync_all(v,p,protect(TOKEN.read_bytes(),False).decode(),report)
-    if mode=='cleanup' and v['days']:return retention(v,p)
+    if mode=='cleanup':return retention(v,p)
+    if mode=='manualcleanup':
+        if settings(read(CFG))!=settings(v):raise ValueError('Settings changed. Refresh Builds and review again.')
+        return retention(v,p,v['_plan'],v['_expired'])
 # The notification window shares Tk's UI thread. Only queue actions in its
 # native callback so Tk never re-enters a widget while dispatching a message.
 TRAY_TITLE='MSAPGROUP.MGStorage.Console.1'
@@ -670,7 +743,7 @@ class App:
         self.label(label,10,MUTED);x=ttk.Combobox(self.area,state='readonly',values=values,width=72);x.current(current);x.pack(anchor='w',ipady=4);return x
     def login(self):
         self.pending.clear()
-        self.logged=False;self.clear();self.label('  MG Storage',26,GREEN).config(image=self.logo,compound='left');self.label('Windows 11   /   Administrator sign in')
+        self.logged=False;self.clear();self.label('  MG Storage',26,GREEN).config(image=self.logo,compound='left');self.label('Administrator sign in')
         u=self.entry('Username','admin');p=self.entry('Password',hide=True);p.focus_set()
         def check():
             a=read(AUTH)
@@ -711,9 +784,18 @@ class App:
             self.button('Choose storage drive',lambda:self.show('Storage'))
             self.label('Powered By MSAPGROUP LLC',10,MUTED)
         elif page=='Retention':
-            self.label('Pinned builds stay local. Cleanup checks tracked downloads hourly. Archive copies are never removed by this rule.',10,MUTED)
+            self.label('Hourly cleanup applies when either limit is exceeded. Protected builds do not count toward the limit. Turn both limits off to keep all.',10,MUTED)
             kind=v.get('archive_mode','none')
-            age=self.combo('Keep files for',['Keep all']+[str(n)+(' day' if n==1 else ' days') for n in AGES],([0]+AGES).index(v['days']))
+            limits=Frame(self.area,bg=DARK);limits.pack(anchor='w')
+            def field(caption,values,index):
+                Label(limits,text=caption,fg=FG,bg=DARK).pack(side='left')
+                box=ttk.Combobox(limits,state='readonly',values=values,width=15)
+                box.current(index);box.pack(side='left',padx=6,ipady=3)
+                return box
+            age=field('Keep files for',['No age limit']+[str(n)+(' day' if n==1 else ' days') for n in AGES],([0]+AGES).index(v['days']))
+            count=BooleanVar(value=bool(v.get('latest')))
+            Checkbutton(limits,text='Keep latest per repository',variable=count,command=lambda:adjust(),bg=DARK,fg=FG,selectcolor=CARD).pack(side='left')
+            latest=field('',LIMITS,LIMITS.index(v.get('latest') or 3))
             enabled=BooleanVar(value=kind!='none')
             toggle=Checkbutton(self.area,text='Offload files before deletion',variable=enabled,command=lambda:adjust(),bg=DARK,fg=FG,activebackground=DARK,activeforeground=GREEN,selectcolor=CARD,font=('Segoe UI',11))
             toggle.pack(anchor='w',pady=4)
@@ -731,11 +813,12 @@ class App:
             pwd=self.entry('Network password · stored separately from settings backups',hide=True)
             self.area=old
             def mode_index():
-                if not age.current():return 0
+                if not age.current() and not count.get() and not enabled.get():return 0
                 return 2+destination.current() if enabled.get() else 1
             def adjust(event=None):
                 i=mode_index()
-                toggle.config(state='normal' if i else 'disabled')
+                latest.config(state='readonly' if count.get() else 'disabled')
+                toggle.config(state='normal')
                 for child in options.winfo_children():
                     child.pack_forget()
                     if i>=2 and (child in (heading,destination) or ((child in (vlabel,volume))==(i==2))):
@@ -746,10 +829,10 @@ class App:
             for box in (age,destination):box.bind('<<ComboboxSelected>>',adjust)
             def save_rule():
                 i=mode_index();days=([0]+AGES)[age.current()]
-                new=settings(dict(read(CFG),days=days,archive_mode=['none','none','drive','network'][i],archive_target=ids[volume.current()] if i==2 else path.get()))
+                new=settings(dict(read(CFG),days=days,latest=LIMITS[latest.current()] if count.get() else 0,archive_mode=['none','none','drive','network'][i],archive_target=ids[volume.current()] if i==2 else path.get()))
                 user=username.get().strip();password=pwd.get()
                 if i==3 and bool(user)!=bool(password):raise ValueError('Provide both network username and password.')
-                if days and not messagebox.askyesno('Save retention rule',retention_text(new)+'?\n'+('Only verified copies allow local deletion.' if i>=2 else 'Eligible local ZIPs will be permanently deleted without archiving.')):return
+                if cleanup_enabled(new) and not messagebox.askyesno('Save retention rule',retention_text(new)+'?\n'+('Only verified copies allow local deletion.' if i>=2 else 'Eligible local ZIPs will be permanently deleted without archiving.')):return
                 if self.busy:raise ValueError('Wait for the active operation')
                 with exclusive():
                     key=HOME/'archive-login.bin'
@@ -829,15 +912,17 @@ class App:
                 new=read(CFG)
                 if mode in ('link','discover'):new['_input']=r.get().strip()
                 if mode=='link' and not new['repos'] and not new['_input']:raise ValueError('Enter a repository or use Add all repositories.')
-                if mode=='sync':
+                if mode=='selected':new=selected_config(new,tree.selection())
+                if mode in ('sync','selected'):
                     if secret or r.get().strip():raise ValueError('Save changes with Test and connect or Add all repositories before syncing.')
                 if self.job(mode,new,secret):t.delete(0,END)
             row=Frame(self.area,bg=DARK);row.pack(anchor='w')
             self.addButton=self.button('Add all repositories',lambda:submit('discover'),row)
             self.update_add()
-            self.button('Sync all',lambda:submit('sync'),row)
             self.button('Test and connect',lambda:submit('link'),row)
-            self.button('Test GitHub network',lambda:self.job('probe',read(CFG)),row)
+            self.button('Sync all',lambda:submit('sync'),row)
+            sync_button=self.button('Sync selected',lambda:submit('selected'),row)
+            sync_button.config(state='disabled')
             bottom=Frame(self.area,bg=DARK);bottom.pack(side='bottom',anchor='w')
             frame=Frame(self.area,bg=CARD);frame.pack(fill='both',expand=True)
             tree=ttk.Treeview(frame,columns=('repo','result'),show='headings',selectmode='extended',height=8)
@@ -852,6 +937,8 @@ class App:
                 if tree.selection():
                     name=tree.selection()[0];messagebox.showinfo(name,self.events.get(name,'Ready'))
             tree.bind('<Double-1>',detail)
+            tree.bind('<<TreeviewSelect>>',lambda event:sync_button.config(state='normal' if tree.selection() else 'disabled'))
+            self.button('Test GitHub network',lambda:self.job('probe',read(CFG)),bottom)
             def disconnect():
                 if self.active in ('link','discover','resume'):
                     self.status.set('Finish connecting before disconnecting.');return
@@ -881,19 +968,69 @@ class App:
                 self.button('Disconnect',disconnect,bottom).config(state='normal' if TOKEN.exists() else 'disabled')
         elif page=='Builds':
             if v['drive'] not in drives():return self.label('Connect your selected drive or open Storage.')
-            fs=builds(root(v['drive']))
-            box=Listbox(self.area,width=95,height=12,bg=CARD,fg=FG,font=('Segoe UI',10));box.pack(fill='x')
-            def flag(f):return HOME/('keep-'+f.stem.split('-')[-1])
-            for f in fs:box.insert(END,('Saved   ' if flag(f).exists() else '             ')+f.name)
+            rows=inventory(v,root(v['drive']))
+            lookup={item['file'].name:item for item in rows}
+            top=Frame(self.area,bg=DARK);top.pack(fill='x')
+            Label(top,text='Search',bg=DARK,fg=FG).pack(side='left')
+            query=StringVar()
+            Entry(top,textvariable=query,width=24,bg=CARD,fg=FG,insertbackground=FG).pack(side='left',padx=7,ipady=5)
+            repos=['All repositories']+sorted({item['repo'] for item in rows if item['repo']})
+            pick=ttk.Combobox(top,values=repos,state='readonly',width=24);pick.current(0);pick.pack(side='left')
+            self.button('Refresh',lambda:self.show(page),top)
+            self.button('Retention settings',lambda:self.show('Retention'),top)
+            self.label(retention_text(v)+'  ·  Select rows with Ctrl or Shift. Cleanup buttons apply to displayed results.',10,MUTED)
+            if (HOME/'retention-result.json').exists():
+                last=read(HOME/'retention-result.json')
+                self.label(last['time']+'   '+last['summary'],10,GREEN)
+            actions=Frame(self.area,bg=DARK);actions.pack(side='bottom',anchor='w')
+            frame=Frame(self.area,bg=CARD);frame.pack(fill='both',expand=True)
+            grid=ttk.Treeview(frame,columns=('Repository','Build','Size','Downloaded','Status'),show='headings',selectmode='extended')
+            for name,width in zip(grid['columns'],(145,300,85,140,115)):
+                grid.heading(name,text=name);grid.column(name,width=width,minwidth=60)
+            scroll=ttk.Scrollbar(frame,command=grid.yview)
+            grid.configure(yscrollcommand=scroll.set)
+            scroll.pack(side='right',fill='y');grid.pack(fill='both',expand=True)
+            def refresh_rows(*args):
+                grid.delete(*grid.get_children())
+                q=query.get().strip().casefold()
+                for item in rows:
+                    name=item['file'].name;repo=item['repo']
+                    if pick.current() and repo!=pick.get():continue
+                    if q not in (name+' '+repo).casefold():continue
+                    prefix='MG-'+repo.replace('/','-')[:60]+'-'
+                    title=name[len(prefix):] if repo and name.lower().startswith(prefix.lower()) else name
+                    grid.insert('',END,iid=name,values=(repo or 'Unknown',title,size_text(item['stamp'][0]),time.strftime('%Y-%m-%d %H:%M',time.localtime(item['date'])),item['status']))
+            query.trace_add('write',refresh_rows);pick.bind('<<ComboboxSelected>>',refresh_rows);refresh_rows()
+            def detail(event):
+                if grid.selection():messagebox.showinfo('Build filename',grid.selection()[0])
+            grid.bind('<Double-1>',detail)
             def pin():
                 if self.busy:raise ValueError('Wait for the active transfer')
-                if not box.curselection():return
+                names=grid.selection()
+                if not names:raise ValueError('Select a build first.')
                 with exclusive():
-                    p=flag(fs[box.curselection()[0]])
-                    if p.exists():p.unlink()
-                    else:p.touch()
+                    for name in names:
+                        flag=HOME/('keep-'+lookup[name]['ident'])
+                        if flag.exists():flag.unlink()
+                        else:flag.touch()
                 self.show(page)
-            self.button('Toggle permanent keep',pin);self.button('Open build folder',lambda:os.startfile(str(Path(drives()[v['drive']][:2]+os.sep)/'MGStorage')))
+            def cleanup(title):
+                if self.busy:raise ValueError('Wait for the active transfer')
+                expired_only=title=='Clear expired'
+                selected=grid.selection() if title=='Delete selected' else grid.get_children()
+                plan=cleanup_plan(rows,expired_only,selected)
+                if not plan:return messagebox.showinfo(title,'No eligible builds. Protected and untracked files are excluded.')
+                size=size_text(sum(x[0] for x in plan.values()))
+                action='Archive and verify before removing local copies' if v.get('archive_mode','none')!='none' else 'Permanently delete local copies without archiving'
+                preview='\n'.join(list(plan)[:6])
+                if len(plan)>6:preview+='\n… and '+str(len(plan)-6)+' more'
+                if messagebox.askyesno(title,f'{action}?\n{len(plan)} builds · {size}\n\n{preview}\n\nThese downloads will be skipped on future syncs. GitHub is unchanged.',default='no'):
+                    self.job('manualcleanup',dict(v,_plan=plan,_expired=expired_only))
+            selection=Frame(self.area,bg=DARK);selection.pack(side='bottom',anchor='w',before=frame)
+            self.button('Toggle permanent keep',pin,selection)
+            for title in ('Delete selected','Clear expired','Clear all unprotected'):
+                self.button(title,lambda t=title:cleanup(t),actions)
+            self.button('Open build folder',lambda:os.startfile(str(Path(drives()[v['drive']][:2]+os.sep)/'MGStorage')),selection)
         elif page=='Backups':
             self.label('Seven previous settings copies are retained on this PC. Export a separate copy for recovery. Passwords and tokens are excluded.')
             def export():
@@ -945,13 +1082,15 @@ class App:
             self.button('Restart desktop',lambda:self.stop(True),desktop)
             self.button('Close desktop',self.stop,desktop)
             self.button('Install update',self.install_update,desktop)
-            self.label('Version 1.6.3  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
+            self.label('Version 1.7.0  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
     def install_update(self):
         path=filedialog.askopenfilename(title='Choose a trusted MG Storage installer',filetypes=[('MG Storage setup','MGStorage-Setup-*-x64.exe')])
         if not path:return
         match=re.fullmatch(r'MGStorage-Setup-(\d+\.\d+\.\d+)-x64(?: \(\d+\))?\.exe',Path(path).name,re.I)
-        if not match or tuple(map(int,match[1].split('.')))<=(1,6,3):raise ValueError('Choose a newer MG Storage x64 installer.')
+        if not match or tuple(map(int,match[1].split('.')))<=(1,7,0):raise ValueError('Choose a newer MG Storage x64 installer.')
         if not messagebox.askyesno('Install update',f'{path}\n\nOnly continue if you trust the source. The file name does not verify the publisher.\n\nLaunch setup and close MG Storage? Active syncs will be canceled.'):return
+        if self.busy and self.active not in ('sync','selected'):
+            raise ValueError('Finish the active operation before updating.')
         os.startfile(path)
         self.stop()
     def save(self,v):
@@ -977,19 +1116,19 @@ class App:
         self.update_add()
         todo=' then '.join(self.names.get(k,k) for k in self.pending)
         self.status.set(('Queued: '+todo+'  |  ' if todo else '')+text)
-    names={'recover':'Token recovery','testarchive':'Archive test','resume':'Reconnect','sync':'Sync all','discover':'Add all repositories','probe':'Network test','backup':'Backup','cleanup':'Cleanup','link':'Test and connect'}
+    names={'manualcleanup':'Build cleanup','selected':'Sync selected','recover':'Token recovery','testarchive':'Archive test','resume':'Reconnect','sync':'Sync all','discover':'Add all repositories','probe':'Network test','backup':'Backup','cleanup':'Cleanup','link':'Test and connect'}
     def job(self,mode,v,token=None):
         if self.busy:
-            if mode in ('discover','sync','probe'):
+            if mode in ('discover','sync','selected','probe'):
                 follow=mode=='sync' and 'discover' in self.pending
                 if mode not in self.pending and (mode!=self.active or follow):
                     self.pending[mode]=(v,token)
                     self.activity(self.names[self.active]+' in progress')
                     return True
-            self.activity(self.names[self.active]+' in progress. Please wait.' if mode not in ('discover','sync','probe') else self.names[self.active]+' in progress')
+            self.activity(self.names[self.active]+' in progress. Please wait.' if mode not in ('discover','sync','selected','probe') else self.names[self.active]+' in progress')
             return False
-        if mode=='sync' and disconnected():raise ValueError('Click Reconnect first.')
-        if mode=='sync' and not TOKEN.exists():raise ValueError('Connect GitHub first')
+        if mode in ('sync','selected') and disconnected():raise ValueError('Click Reconnect first.')
+        if mode in ('sync','selected') and not TOKEN.exists():raise ValueError('Connect GitHub first')
         if mode=='sync':self.next=due(v,time.time());self.refresh()
         self.active=mode;self.busy=True;self.activity(self.names[mode]+' in progress')
         def worker():
@@ -1000,7 +1139,10 @@ class App:
                     if mode in ('link','discover') and '_input' in v:
                         config=repo_input(v,v['_input'],token or protect(TOKEN.read_bytes(),False).decode()) if v['_input'] else settings(v)
                     report=lambda r,msg:OUT.put(('progress',(r,msg)))
-                    if mode=='sync' and SERVICE:result=supervised(v,report,closing)
+                    if mode=='selected':
+                        config=selected_config(read(CFG),v['repos'])
+                        result=supervised(config,report,closing)
+                    elif mode=='sync' and SERVICE:result=supervised(v,report,closing)
                     else:result=run(config,mode,token,report)
                     if mode=='link':store(config)
                     if mode in ('discover','link'):(HOME/'github.paused').unlink(missing_ok=True)
@@ -1023,11 +1165,12 @@ class App:
             self.active=None;self.busy=False
             if m=='error' and finished in ('discover','link'):
                 self.pending.pop('sync',None)
+                self.pending.pop('selected',None)
             self.activity(s)
             if m in ('discover','link','sync','resume','recover'):self.next=due(read(CFG),time.time());self.refresh()
             if m in ('discover','link','resume','recover') and self.logged and self.view=='GitHub':self.show('GitHub')
             if self.logged and ((m in ('probe','error') and self.view=='GitHub') or (m in ('testarchive','error') and self.view=='Retention')):messagebox.showinfo('MG Storage',s)
-            if self.logged and self.view in ('Builds','Dashboard') and m=='sync':self.show(self.view)
+            if self.logged and self.view in ('Builds','Dashboard') and m in ('sync','selected','manualcleanup'):self.show(self.view)
             if not self.pending:return
         if not self.logged:return
         if expired(read(AUTH)):
@@ -1040,6 +1183,10 @@ class App:
             mode=next(iter(self.pending))
             draft,secret=self.pending.pop(mode)
             fresh=read(CFG)
+            if mode=='selected':
+                if disconnected() or not TOKEN.exists() or not set(draft['repos']).issubset(fresh['repos']):
+                    self.status.set('Selection or connection changed. Select the repositories again.');return
+                fresh=selected_config(fresh,draft['repos'])
             if mode=='discover':fresh['_input']=draft.get('_input','')
             if not TOKEN.exists() and not secret and mode in ('sync','discover'):
                 self.status.set('Connect GitHub before retrying.');return
@@ -1048,7 +1195,7 @@ class App:
         if SERVICE:return
         if not disconnected() and schedule(v) and now>=self.next and TOKEN.exists() and v['repos'] and v['drive'] and v['drive'] in drives():
             self.job('sync',v)
-        if now>=getattr(self,'clean',0) and not self.busy and v['days'] and v['drive'] in drives():
+        if now>=getattr(self,'clean',0) and not self.busy and cleanup_enabled(v) and v['drive'] in drives():
             self.clean=now+3600;self.job('cleanup',v)
     def stop(self,restart=False):
         if self.closing.is_set():return
@@ -1057,9 +1204,10 @@ class App:
             try:cancel_current()
             except OSError:messagebox.showwarning('MG Storage','The service could not be notified. Its current sync may finish.')
         if getattr(self,'tray',None):self.tray.close()
+        if getattr(self,'active',None) in ('sync','selected') and hasattr(self,'worker'):
+            self.worker.join(timeout=3)
         self.w.destroy()
         if restart:
-            if self.active=='sync' and hasattr(self,'worker'):self.worker.join(timeout=2)
             lock.close()
             subprocess.Popen([str(Path(__file__).with_name('MGStorage.exe'))])
 if __name__=='__main__':
@@ -1077,6 +1225,10 @@ if __name__=='__main__':
         if not activate_console():messagebox.showinfo('MG Storage','MG Storage is already running.')
         sys.exit()
     if not CFG.exists():store(dict(drive='',backup='',days=0,repos=[]))
-    if not AUTH.exists():write(AUTH,account('mgstorage',True))
+    if not AUTH.exists():
+        if (HOME/'ready').exists():
+            messagebox.showerror('MG Storage','Cannot access the saved administrator account. Check ServiceData permissions and sign in with the original Windows account.')
+            sys.exit(1)
+        write(AUTH,account('mgstorage',True))
     if SERVICE:(HOME/'ready').touch()
     w=Tk();App(w);w.mainloop()

@@ -1,7 +1,7 @@
 <p align="center"><img src="native/mg.png" width="100" alt="MG shield"></p>
 <h1 align="center">MG Storage</h1>
 <p align="center">Automatically save GitHub Actions builds to your own storage, back them up to a secondary drive, or archive them on a NAS.</p>
-<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.6.3/MGStorage-Setup-1.6.3-x64.exe">Download MG Storage 1.6.3 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
+<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.7.0/MGStorage-Setup-1.7.0-x64.exe">Download MG Storage 1.7.0 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
 
 ## Why use MG Storage?
 
@@ -35,7 +35,7 @@ Check free space, the last sync and whether the Windows service is running. Sele
 
 ![Dashboard showing the next sync, archive rule and last download results](docs/images/dashboard.png)
 
-*Screenshots show the 1.6.3 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
+*Screenshots show the 1.7.0 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
 
 > MG Storage downloads available Actions artifacts. It leaves the originals on GitHub. Local cleanup does not reduce GitHub storage usage. Manage artifact retention in each source repository separately.
 
@@ -47,10 +47,10 @@ Check free space, the last sync and whether the Windows service is running. Sele
 4. Sign in with the [default login](#default-login), change the password, then select a build drive.
 
 ```powershell
-Get-FileHash .\MGStorage-Setup-1.6.3-x64.exe -Algorithm SHA256
+Get-FileHash .\MGStorage-Setup-1.7.0-x64.exe -Algorithm SHA256
 ```
 
-Expected SHA-256 is `c6c06d4866d50637c3a96e3036e0df2d40755795b5d8cff231611365d3ca20e6`.
+Expected SHA-256 is `47774e9a04068d5150bbf059ddadef1913da03aa9e0578663cd07d946b1519d5`.
 
 ![First sign-in with the admin username](docs/images/login.png)
 
@@ -65,7 +65,7 @@ Connect the drive and select **Rescan drives**. Check the volume label and free 
 1. Open [GitHub fine-grained tokens](https://github.com/settings/personal-access-tokens/new). Name the token, choose an expiration date and select the resource owner.
 2. Limit access to the repositories you need. Under **Repository permissions**, set **Actions** to **Read-only**. Generate the token and paste it into MG Storage. Keep it out of screenshots, logs and issues.
 3. Enter comma-separated names such as `portal, reports, team/desktop`. Short names use your GitHub login. Include the owner for organization projects. Select **Test and connect**. Alternatively, **Add all repositories** discovers owned repositories visible to the token.
-4. Select **Sync all**. Review each result in the list. Double-click a row for details.
+4. Select a row and click **Sync selected** for an immediate download check. Hold **Ctrl** or **Shift** to select multiple rows. This leaves the saved list and schedule intact. Use **Sync all** for every listed repository. Review each result in the list. Double-click a row for details.
 5. Choose an interval in minutes, a daily local time or manual sync. Click **Save schedule**.
 
 ![GitHub tab showing three sample repositories and a 120-minute schedule](docs/images/github.png)
@@ -74,23 +74,35 @@ Connect the drive and select **Rescan drives**. Check the volume label and free 
 
 ## Builds
 
-Open **Builds → Open build folder** to find the downloaded ZIPs. Select a build and click **Toggle permanent keep**. The **Saved** label means the local cleanup rule skips that ZIP. Toggle again to remove protection.
+Open **Builds → Open build folder** to find the downloaded ZIPs. Select a build and click **Toggle permanent keep**. The **Protected** label means the local cleanup rule skips that ZIP. Toggle again to remove protection.
 
-![Build list with one permanently saved ZIP](docs/images/builds.png)
+Search by filename or repository, or choose a repository from the filter. Double-click a row to see the full filename. The table shows the local size, download date and retention status.
+
+| Action | What gets removed locally |
+| --- | --- |
+| **Delete selected** | Only the eligible rows you selected. |
+| **Clear expired** | Visible builds past the age or count limit. |
+| **Clear all unprotected** | All visible tracked, unprotected builds, even newer ones. |
+
+Review the file count, total size and archive choice before confirming. Protected and untracked files are excluded. The last cleanup result shows how much space was reclaimed. Deleted artifact IDs are skipped on later syncs. Nothing is deleted on GitHub.
+
+![Builds with repository filters, protection status and cleanup controls](docs/images/builds.png)
 
 ## Retention
 
-Open **Dashboard → Local retention**. Choose **Keep all** or an age from 1 to 365 days. Review the rule before selecting **Save retention**.
+Open **Builds → Retention settings** or **Dashboard → Local retention**. Review the rule before clicking **Save retention**. The service checks hourly.
 
-| Rule | What happens at the hourly cleanup |
-| --- | --- |
-| Keep all | All local builds stay on disk. |
-| Age selected, offload unchecked | Expired, unpinned tracked ZIPs are permanently deleted locally. |
-| Age selected, offload checked | MG Storage verifies the archive using SHA-256 before removing the local copy. If verification or transfer fails, the local file stays for retry. |
+- **Keep all** — Choose **No age limit** and leave **Keep latest per repository** unchecked.
+- **Age limit** — Choose a period from 1 to 365 days. Age is measured from the later of download and local modification time.
+- **Count limit** — Enable **Keep latest per repository** and select 1, 3, 5 or 10. The initial choice is 3. Each ZIP counts individually, so several artifacts from one workflow can use multiple slots. The app ranks them by descending artifact ID. Protected files do not use slots. Shared duplicates and files without a clear repository are excluded from count cleanup.
+
+**If both limits are enabled, either limit can trigger deletion.** Use the count limit alone to retain the newest builds regardless of age. Search filters apply only to manual cleanup.
+
+With **Offload files before deletion** unchecked, eligible files are permanently deleted locally. When checked, manual and scheduled cleanup verify the archive using SHA-256 before removing the local copy. If verification or transfer fails, the local file stays.
 
 Choose another drive or an existing network folder such as `\\NAS\Backups`. Archives go under `MGStorage\Archive`. For network storage, supply an account with access to the folder if required. Save and choose **Test saved destination**. This tests your desktop login. Check the next cleanup result to confirm unattended access.
 
-![Offload enabled with a 30-day retention period and a network destination](docs/images/retention.png)
+![Keep latest three builds with network offload enabled](docs/images/retention.png)
 
 ## Backups
 
@@ -116,7 +128,7 @@ Minimizing keeps your session signed in. Lock Windows when leaving the PC unatte
 
 Choose **Automatic at boot** and **Start** for scheduled sync while signed out of Windows. Closing the signed-in desktop cancels an active sync. The service resumes on its next schedule. **Stop** stops the service.
 
-For upgrades, export settings and download the newer installer. Select **Install update** and choose the trusted setup file, or close the console and run setup over the existing installation. **Do not uninstall first.** Reopen the app and verify the version, saved token status, schedule and service.
+For upgrades, export settings and download the newer installer. Select **Install update** and choose the trusted setup file, or close the console and run setup over the existing installation. **Do not uninstall first.** Setup waits for the previous MG Storage processes to exit and checks that the saved administrator record survives the upgrade. If prompted, exit the desktop from the tray and choose **Retry**. Reopen the app and verify the version, saved token status, schedule and service.
 
 ![Service status, startup controls, password and update options](docs/images/system.png)
 

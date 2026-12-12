@@ -37,7 +37,7 @@ def worker():
                             result=s.supervised(v,lambda name,m:record(name+' - '+m),stop)
                             nextsync=s.due(v,time.time())
                             record(result);last=result;lastStamp=now;msg=result
-                    if not stop.is_set() and now>=clean and v['days']:
+                    if not stop.is_set() and now>=clean and s.cleanup_enabled(v):
                         with s.exclusive():
                             if key[0]==s.CFG.stat().st_mtime_ns:
                                 logging.info(s.run(v,'cleanup'));clean=now+3600

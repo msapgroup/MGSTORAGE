@@ -55,6 +55,7 @@ def install():
 if __name__=='__main__':
     try:
         action=sys.argv[1]
+        if action=='running':sys.exit(int(query() not in (0,1)))
         if action=='install':install()
         else:manage(action)
     except Exception as e:
