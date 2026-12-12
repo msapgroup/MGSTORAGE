@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.bin
+*.zip
+*.exe
+*.o
+*.ico
+native/runtime/
+native/imports.s
+ServiceData/
+settings*.json
+.env
