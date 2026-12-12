@@ -1,7 +1,7 @@
 <p align="center"><img src="native/mg.png" width="100" alt="MG shield"></p>
 <h1 align="center">MG Storage</h1>
 <p align="center">Save GitHub Actions build ZIPs on a Windows 11 PC, then back them up to a second drive or archive them on a NAS.</p>
-<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.6.2/MGStorage-Setup-1.6.2-x64.exe">Download MG Storage 1.6.2 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
+<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.6.3/MGStorage-Setup-1.6.3-x64.exe">Download MG Storage 1.6.3 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
 
 ## Default login
 
@@ -12,7 +12,7 @@
 
 **Change this public default immediately** under **System → Change password**. Use at least 12 characters. MG Storage requires the change after 48 hours. Use your existing password after an upgrade.
 
-[Install](#install) · [Storage](#storage) · [GitHub](#github) · [Builds](#builds) · [Retention](#retention) · [Backups](#backups) · [System](#system) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Storage](#storage) · [GitHub](#github) · [Builds](#builds) · [Retention](#retention) · [Backups](#backups) · [System tray](#system-tray) · [System](#system) · [Troubleshooting](#troubleshooting)
 
 ## Dashboard
 
@@ -20,7 +20,7 @@ Check free space, the last sync and whether the Windows service is running. Sele
 
 ![Dashboard showing the next sync, archive rule and last download results](docs/images/dashboard.png)
 
-*Screenshots show the 1.6.2 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
+*Screenshots show the 1.6.3 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
 
 > MG Storage downloads available Actions artifacts. It leaves the originals on GitHub. Local cleanup does not reduce GitHub storage usage. Manage artifact retention in each source repository separately.
 
@@ -32,10 +32,10 @@ Check free space, the last sync and whether the Windows service is running. Sele
 4. Sign in with the [default login](#default-login), change the password, then select a build drive.
 
 ```powershell
-Get-FileHash .\MGStorage-Setup-1.6.2-x64.exe -Algorithm SHA256
+Get-FileHash .\MGStorage-Setup-1.6.3-x64.exe -Algorithm SHA256
 ```
 
-Expected SHA-256 is `659f41ad8a99d19504b2e6b18874b43c3df2a55ad6668094c653e78cd063ac69`.
+Expected SHA-256 is `c6c06d4866d50637c3a96e3036e0df2d40755795b5d8cff231611365d3ca20e6`.
 
 ![First sign-in with the admin username](docs/images/login.png)
 
@@ -84,6 +84,18 @@ Use **Back up builds now** to copy builds and settings to `MGStorage\Backup` on 
 **Export settings** saves a portable JSON file. Keep a copy off the PC. The app also retains seven prior settings copies locally. **Restore settings** restores the selected drives, repositories and schedule, pauses a saved GitHub connection and resets cleanup to **Keep all**. Verify the drives, reconnect GitHub and review retention. Passwords and tokens are excluded from exports.
 
 ![Backup controls for settings, daily copies and manual backups](docs/images/backups.png)
+
+## System tray
+
+Click **Minimize (–)** to hide the console from the taskbar while the current sync continues. Look for the MG shield beside the clock or under **Show hidden icons**.
+
+| To do this | Use this control |
+| --- | --- |
+| Restore the console | Click the MG shield, right-click it and choose **Open MG Storage**, or open the Start menu shortcut again. |
+| Exit the desktop console | Right-click the shield and choose **Exit desktop**, or click **X** in the window. Closing the signed-in console cancels the active sync. |
+| Stop scheduled work | Open **System → Stop** to stop the Windows service. Exiting the desktop alone leaves the service running. |
+
+Minimizing keeps your session signed in. Lock Windows when leaving the PC unattended.
 
 ## System
 

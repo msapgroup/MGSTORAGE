@@ -2,15 +2,15 @@ Unicode true
 Target amd64-unicode
 !include "MUI2.nsh"
 Name "MG Storage"
-OutFile "../MGStorage-Setup-1.6.2-x64.exe"
+OutFile "../MGStorage-Setup-1.6.3-x64.exe"
 InstallDir "$PROGRAMFILES64\MSAPGROUP\MG Storage"
 RequestExecutionLevel admin
 SetCompressor zlib
-VIProductVersion "1.6.2.0"
+VIProductVersion "1.6.3.0"
 VIAddVersionKey "ProductName" "MG Storage"
 VIAddVersionKey "CompanyName" "MSAPGROUP LLC"
 VIAddVersionKey "FileDescription" "MG Storage offline setup"
-VIAddVersionKey "FileVersion" "1.6.2"
+VIAddVersionKey "FileVersion" "1.6.3"
 VIAddVersionKey "LegalCopyright" "MSAPGROUP LLC"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MSAPGROUP.MGStorage"
 !define MUI_ICON "mg.ico"
@@ -88,7 +88,7 @@ Section "MG Storage and Python 3.15.3 (required)"
  WriteRegStr HKLM "${KEY}" "DisplayName" "MG Storage Service Console"
  WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\bundle\MGStorage.exe,0"
  WriteRegStr HKLM "${KEY}" "InstallLocation" "$INSTDIR"
- WriteRegStr HKLM "${KEY}" "DisplayVersion" "1.6.2"
+ WriteRegStr HKLM "${KEY}" "DisplayVersion" "1.6.3"
  WriteRegStr HKLM "${KEY}" "Publisher" "MSAPGROUP LLC"
  WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
  WriteRegDWORD HKLM "${KEY}" "NoModify" 1

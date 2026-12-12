@@ -510,6 +510,141 @@ def run(v,mode,token=None,report=None):
         write(q/'settings.json',v);return 'Backup completed'
     if mode=='sync':return sync_all(v,p,protect(TOKEN.read_bytes(),False).decode(),report)
     if mode=='cleanup' and v['days']:return retention(v,p)
+# The notification window shares Tk's UI thread. Only queue actions in its
+# native callback so Tk never re-enters a widget while dispatching a message.
+TRAY_TITLE='MSAPGROUP.MGStorage.Console.1'
+TRAY_EVENT=0x8001
+TRAY_OPEN=0x8002
+def user_function(name,result,*args):
+    fn=getattr(C.windll.user32,name)
+    fn.restype=result
+    fn.argtypes=args
+    return fn
+
+def activate_console():
+    P,W=C.c_void_p,C.c_wchar_p
+    hwnd=user_function('FindWindowW',P,W,W)('STATIC',TRAY_TITLE)
+    return bool(hwnd and user_function('PostMessageW',C.c_int,P,C.c_uint,C.c_size_t,C.c_ssize_t)(hwnd,TRAY_OPEN,0,0))
+
+class TrayIconData(C.Structure):
+    _fields_=[('size',C.c_uint32),('hwnd',C.c_void_p),('id',C.c_uint32),
+              ('flags',C.c_uint32),('message',C.c_uint32),('icon',C.c_void_p),
+              ('tip',C.c_wchar*128),('state',C.c_uint32),('mask',C.c_uint32),
+              ('info',C.c_wchar*256),('version',C.c_uint32),('title',C.c_wchar*64),
+              ('infoFlags',C.c_uint32),('guid',C.c_byte*16),('balloon',C.c_void_p)]
+
+class ConsoleTray:
+    def __init__(self,app):
+        self.app=app
+        self.w=app.w
+        self.hidden=False
+        self.closed=False
+        self.events=queue.SimpleQueue()
+        self.data=TrayIconData()
+        self.previous=None
+        self.last_state='normal'
+        self.w.after(150,self.poll)
+
+    def prepare(self):
+        if self.previous:return
+        P,U,I,W,L=C.c_void_p,C.c_uint,C.c_int,C.c_wchar_p,C.c_ssize_t
+        data=self.data
+        self.notify=C.windll.shell32.Shell_NotifyIconW
+        self.notify.argtypes=[U,C.POINTER(TrayIconData)]
+        self.notify.restype=I
+        self.taskbar=user_function('RegisterWindowMessageW',U,W)('TaskbarCreated')
+        self.setproc=user_function('SetWindowLongPtrW',L,P,I,P)
+        self.callproc=user_function('CallWindowProcW',L,P,P,U,C.c_size_t,L)
+        self.callback=C.WINFUNCTYPE(L,P,U,C.c_size_t,L)(self.dispatch)
+        data.size=C.sizeof(data)
+        data.id=1
+        data.flags=7
+        data.message=TRAY_EVENT
+        data.tip='MG Storage · Click to open'
+        data.icon=user_function('LoadImageW',P,P,W,U,I,I,U)(None,str(BASE/'mg.ico'),1,32,32,16)
+        if not data.icon:raise OSError('Could not load MG icon')
+        data.hwnd=user_function('CreateWindowExW',P,U,W,W,U,I,I,I,I,P,P,P,P)(
+            0x80,'STATIC',TRAY_TITLE,0x80000000,0,0,0,0,None,None,None,None)
+        if not data.hwnd:raise OSError('Could not create tray window')
+        self.previous=self.setproc(data.hwnd,-4,C.cast(self.callback,P))
+        if not self.previous:raise OSError('Could not register tray callback')
+
+    def dispatch(self,hwnd,msg,wp,lp):
+        if msg==TRAY_EVENT:
+            if lp in (0x202,0x203):self.events.put('open')
+            if lp==0x205:self.events.put('menu')
+            return 0
+        if msg==TRAY_OPEN or msg==0x10:
+            self.events.put('open')
+            return 0
+        if self.taskbar and msg==self.taskbar:self.events.put('restart')
+        return self.callproc(self.previous,hwnd,msg,wp,lp)
+
+    def shell(self,op):
+        return self.notify(op,C.byref(self.data))
+
+    def minimize(self):
+        if self.hidden or self.closed:return
+        if self.shell(0):
+            self.hidden=True
+            self.w.withdraw()
+
+    def restore(self):
+        if self.hidden:
+            self.shell(2)
+            self.hidden=False
+        self.w.deiconify()
+        self.w.state(self.last_state)
+        self.w.lift()
+        self.w.focus_force()
+
+    def menu(self):
+        P,U,I,W=C.c_void_p,C.c_uint,C.c_int,C.c_wchar_p
+        hwnd=self.data.hwnd
+        menu=user_function('CreatePopupMenu',P)()
+        if not menu:return self.restore()
+        try:
+            add=user_function('AppendMenuW',I,P,U,C.c_size_t,W)
+            add(menu,0,1,'Open MG Storage')
+            add(menu,0,2,'Exit desktop')
+            pt=(C.c_int32*2)()
+            user_function('GetCursorPos',I,P)(C.byref(pt))
+            user_function('SetForegroundWindow',I,P)(hwnd)
+            choice=user_function('TrackPopupMenu',I,P,U,I,I,I,P,P)(menu,0x102,pt[0],pt[1],0,hwnd,None)
+            user_function('PostMessageW',I,P,U,C.c_size_t,C.c_ssize_t)(hwnd,0,0,0)
+        finally:user_function('DestroyMenu',I,P)(menu)
+        if choice==1:self.restore()
+        if choice==2:self.app.stop()
+
+    def poll(self):
+        if self.closed:return
+        try:
+            self.prepare()
+            while not self.events.empty():
+                event=self.events.get_nowait()
+                if event=='open':self.restore()
+                elif event=='restart' and self.hidden:
+                    if not self.shell(0) and not self.shell(1):self.restore()
+                elif event=='menu' and self.hidden:self.menu()
+                if self.closed:return
+            state=self.w.state()
+            if state in ('normal','zoomed'):self.last_state=state
+            if state=='iconic':self.minimize()
+        except Exception:
+            if self.hidden:self.w.deiconify()
+            self.close()
+            self.app.status.set('Tray unavailable · using the taskbar')
+            return
+        self.w.after(120,self.poll)
+
+    def close(self):
+        if self.closed:return
+        self.closed=True
+        if self.hidden:self.shell(2)
+        if self.previous:self.setproc(self.data.hwnd,-4,self.previous)
+        if self.data.hwnd:user_function('DestroyWindow',C.c_int,C.c_void_p)(self.data.hwnd)
+        if self.data.icon:user_function('DestroyIcon',C.c_int,C.c_void_p)(self.data.icon)
+
 class App:
     def __init__(self,w):
         self.w=w;w.iconbitmap(str(Path(sys.argv[0]).parent/'mg.ico'));self.logo=__import__('tkinter').PhotoImage(file=str(Path(sys.argv[0]).parent/'mg.png')).subsample(4);w.title('MG Storage  |  MSAPGROUP LLC');w.geometry('940x740');w.minsize(740,650);w.configure(bg=DARK)
@@ -518,6 +653,7 @@ class App:
         w.protocol('WM_DELETE_WINDOW',self.stop)
         w.report_callback_exception=lambda cls,e,t:messagebox.showerror('MG Storage',str(e))
         self.login();self.tick()
+        self.tray=ConsoleTray(self) if os.name=='nt' else None
     def clear(self):
         for c in self.w.winfo_children():c.destroy()
         self.area=Frame(self.w,bg=DARK);self.area.pack(fill='both',expand=True,padx=28,pady=20)
@@ -809,12 +945,12 @@ class App:
             self.button('Restart desktop',lambda:self.stop(True),desktop)
             self.button('Close desktop',self.stop,desktop)
             self.button('Install update',self.install_update,desktop)
-            self.label('Version 1.6.2  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
+            self.label('Version 1.6.3  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
     def install_update(self):
         path=filedialog.askopenfilename(title='Choose a trusted MG Storage installer',filetypes=[('MG Storage setup','MGStorage-Setup-*-x64.exe')])
         if not path:return
         match=re.fullmatch(r'MGStorage-Setup-(\d+\.\d+\.\d+)-x64(?: \(\d+\))?\.exe',Path(path).name,re.I)
-        if not match or tuple(map(int,match[1].split('.')))<=(1,6,2):raise ValueError('Choose a newer MG Storage x64 installer.')
+        if not match or tuple(map(int,match[1].split('.')))<=(1,6,3):raise ValueError('Choose a newer MG Storage x64 installer.')
         if not messagebox.askyesno('Install update',f'{path}\n\nOnly continue if you trust the source. The file name does not verify the publisher.\n\nLaunch setup and close MG Storage? Active syncs will be canceled.'):return
         os.startfile(path)
         self.stop()
@@ -920,6 +1056,7 @@ class App:
         if SERVICE and self.logged:
             try:cancel_current()
             except OSError:messagebox.showwarning('MG Storage','The service could not be notified. Its current sync may finish.')
+        if getattr(self,'tray',None):self.tray.close()
         self.w.destroy()
         if restart:
             if self.active=='sync' and hasattr(self,'worker'):self.worker.join(timeout=2)
@@ -936,7 +1073,9 @@ if __name__=='__main__':
     HOME.mkdir(exist_ok=True,parents=True)
     lock=(HOME/'instance.lock').open('a+b')
     try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-    except OSError:messagebox.showinfo('MG Storage','MG Storage is already running.');sys.exit()
+    except OSError:
+        if not activate_console():messagebox.showinfo('MG Storage','MG Storage is already running.')
+        sys.exit()
     if not CFG.exists():store(dict(drive='',backup='',days=0,repos=[]))
     if not AUTH.exists():write(AUTH,account('mgstorage',True))
     if SERVICE:(HOME/'ready').touch()

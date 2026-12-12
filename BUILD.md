@@ -1,4 +1,4 @@
-# Building MG Storage 1.6.2 locally
+# Building MG Storage 1.6.3 locally
 
 The Windows service and desktop console share native/storage.py. The desktop launcher uses a private runtime. No GitHub Actions workflow is required.
 
