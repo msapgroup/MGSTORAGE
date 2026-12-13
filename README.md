@@ -1,7 +1,7 @@
 <p align="center"><img src="native/mg.png" width="100" alt="MG shield"></p>
 <h1 align="center">MG Storage</h1>
 <p align="center">Automatically save GitHub Actions builds to your own storage, back them up to a secondary drive, or archive them on a NAS.</p>
-<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.7.0/MGStorage-Setup-1.7.0-x64.exe">Download MG Storage 1.7.0 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
+<p align="center"><strong><a href="https://github.com/msapgroup/MGSTORAGE/releases/download/v1.7.1/MGStorage-Setup-1.7.1-x64.exe">Download MG Storage 1.7.1 for Windows x64</a></strong> · <a href="https://github.com/msapgroup/MGSTORAGE/releases">Releases</a> · <a href="BUILD.md">Build from source</a></p>
 
 ## Why use MG Storage?
 
@@ -27,6 +27,14 @@ MG Storage uses read access. It leaves GitHub’s copies and billing settings un
 
 **Change this public default immediately** under **System → Change password**. Use at least 12 characters. MG Storage requires the change after 48 hours. Use your existing password after an upgrade.
 
+### Remember your password
+
+After changing the default password, check **Remember password for this Windows user** and sign in. MG Storage saves the password only after a successful login. Windows encrypts it for the current user. Next time, the password field is filled and masked. Click **Sign in** to continue.
+
+Uncheck the box to remove the saved password immediately. Changing the administrator password also clears the saved copy. This option is off by default and is separate from your GitHub token.
+
+**Use this only on a trusted Windows account.** Anyone with access to your unlocked Windows session can use the saved login.
+
 [Install](#install) · [Storage](#storage) · [GitHub](#github) · [Builds](#builds) · [Retention](#retention) · [Backups](#backups) · [System tray](#system-tray) · [System](#system) · [Troubleshooting](#troubleshooting)
 
 ## Dashboard
@@ -35,7 +43,7 @@ Check free space, the last sync and whether the Windows service is running. Sele
 
 ![Dashboard showing the next sync, archive rule and last download results](docs/images/dashboard.png)
 
-*Screenshots show the 1.7.0 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
+*Screenshots show the 1.7.1 desktop interface running with example data and simulated Windows services. Larger fonts and highlighted controls help identify the steps. Windows styling may differ.*
 
 > MG Storage downloads available Actions artifacts. It leaves the originals on GitHub. Local cleanup does not reduce GitHub storage usage. Manage artifact retention in each source repository separately.
 
@@ -47,10 +55,10 @@ Check free space, the last sync and whether the Windows service is running. Sele
 4. Sign in with the [default login](#default-login), change the password, then select a build drive.
 
 ```powershell
-Get-FileHash .\MGStorage-Setup-1.7.0-x64.exe -Algorithm SHA256
+Get-FileHash .\MGStorage-Setup-1.7.1-x64.exe -Algorithm SHA256
 ```
 
-Expected SHA-256 is `47774e9a04068d5150bbf059ddadef1913da03aa9e0578663cd07d946b1519d5`.
+Expected SHA-256 is `64583cd5a63eb0f14b65de8574f3acc81022c2360adde96aa14c46416a26e942`.
 
 ![First sign-in with the admin username](docs/images/login.png)
 

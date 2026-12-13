@@ -23,14 +23,38 @@ def account(p,first=False):
     salt=secrets.token_hex(20)
     return dict(salt=salt,hash=password(p,salt),deadline=time.time()+172800 if first else 0)
 def expired(a):return bool(a['deadline'] and time.time()>=a['deadline'])
-def protect(b,encrypt):
+def protect(b,encrypt,*,user_only=False):
     class Blob(C.Structure):_fields_=[('n',C.c_uint32),('p',C.c_void_p)]
     buf=C.create_string_buffer(b);src=Blob(len(b),C.addressof(buf));dst=Blob()
     crypt=C.windll.crypt32
     fn=crypt.CryptProtectData if encrypt else crypt.CryptUnprotectData
-    if not fn(C.byref(src),None,None,None,None,5 if SERVICE and encrypt else 1,C.byref(dst)):raise OSError('Windows credential protection failed')
+    if not fn(C.byref(src),None,None,None,None,5 if SERVICE and encrypt and not user_only else 1,C.byref(dst)):raise OSError('Windows credential protection failed')
     try:return C.string_at(dst.p,dst.n)
     finally:C.windll.kernel32.LocalFree(C.c_void_p(dst.p))
+def login_file():
+    return LEGACY/'console-login.bin'
+
+def forget_login():
+    login_file().unlink(missing_ok=True)
+
+def remember_login(secret,record):
+    payload=json.dumps([record['salt'],secret]).encode()
+    data=protect(payload,True,user_only=True)
+    LEGACY.mkdir(parents=True,exist_ok=True)
+    atomic(login_file(),data)
+
+def saved_login(record):
+    try:
+        data=login_file().read_bytes()
+        salt,secret=json.loads(protect(data,False,user_only=True))
+        if not expired(record) and salt==record['salt'] and isinstance(secret,str):
+            return secret
+    except FileNotFoundError:return ''
+    except (OSError,ValueError,TypeError):pass
+    try:forget_login()
+    except OSError:pass
+    return ''
+
 import contextlib
 @contextlib.contextmanager
 def exclusive(wait=False,closing=None):
@@ -744,11 +768,27 @@ class App:
     def login(self):
         self.pending.clear()
         self.logged=False;self.clear();self.label('  MG Storage',26,GREEN).config(image=self.logo,compound='left');self.label('Administrator sign in')
-        u=self.entry('Username','admin');p=self.entry('Password',hide=True);p.focus_set()
+        u=self.entry('Username','admin')
+        p=self.entry('Password',saved_login(read(AUTH)),hide=True)
+        p.focus_set()
+        remember=BooleanVar(value=bool(p.get()))
+        def toggle_login():
+            if remember.get():return
+            try:forget_login()
+            except OSError:
+                remember.set(True)
+                messagebox.showwarning('MG Storage','Could not remove the saved login. Check your Windows profile permissions.')
+            p.delete(0,END);p.focus_set()
+        Checkbutton(self.area,text='Remember password for this Windows user',variable=remember,command=toggle_login,bg=DARK,fg=FG,activebackground=DARK,activeforeground=GREEN,selectcolor=CARD,font=('Segoe UI',11)).pack(anchor='w',pady=6)
+        self.label('Anyone using your unlocked Windows account can sign in with a saved password.',10,MUTED)
         def check():
             a=read(AUTH)
             if u.get()!='admin' or not hmac.compare_digest(password(p.get(),a['salt']),a['hash']):
                 p.delete(0,END);return messagebox.showerror('Sign in','Incorrect username or password')
+            if remember.get() and not expired(a):
+                try:remember_login(p.get(),a)
+                except OSError:messagebox.showwarning('MG Storage','Sign-in succeeded, but Windows could not save this password.')
+            p.delete(0,END)
             self.logged=True
             if expired(a):self.change()
             else:self.show('Dashboard')
@@ -759,7 +799,10 @@ class App:
         a=self.entry('New password · at least 12 characters',hide=True);b=self.entry('Confirm password',hide=True)
         def save():
             if a.get()!=b.get() or len(a.get().strip())<12:raise ValueError('Use matching passwords of at least 12 characters')
-            write(AUTH,account(a.get()));self.login()
+            write(AUTH,account(a.get()))
+            try:forget_login()
+            except OSError:messagebox.showwarning('MG Storage','Password changed. The old saved login is invalid but could not be deleted.')
+            self.login()
         self.button('Save and sign in again',save);self.button('Sign out',self.login)
     def show(self,page):
         if not self.logged:return
@@ -1082,12 +1125,12 @@ class App:
             self.button('Restart desktop',lambda:self.stop(True),desktop)
             self.button('Close desktop',self.stop,desktop)
             self.button('Install update',self.install_update,desktop)
-            self.label('Version 1.7.0  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
+            self.label('Version 1.7.1  /  Choose a downloaded MG Storage setup file to upgrade in place.',10,MUTED)
     def install_update(self):
         path=filedialog.askopenfilename(title='Choose a trusted MG Storage installer',filetypes=[('MG Storage setup','MGStorage-Setup-*-x64.exe')])
         if not path:return
         match=re.fullmatch(r'MGStorage-Setup-(\d+\.\d+\.\d+)-x64(?: \(\d+\))?\.exe',Path(path).name,re.I)
-        if not match or tuple(map(int,match[1].split('.')))<=(1,7,0):raise ValueError('Choose a newer MG Storage x64 installer.')
+        if not match or tuple(map(int,match[1].split('.')))<=(1,7,1):raise ValueError('Choose a newer MG Storage x64 installer.')
         if not messagebox.askyesno('Install update',f'{path}\n\nOnly continue if you trust the source. The file name does not verify the publisher.\n\nLaunch setup and close MG Storage? Active syncs will be canceled.'):return
         if self.busy and self.active not in ('sync','selected'):
             raise ValueError('Finish the active operation before updating.')
